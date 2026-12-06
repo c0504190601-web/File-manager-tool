@@ -1,0 +1,40 @@
+name: Build SPD Flash Tool EXE
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "spd_tool/**"
+      - ".github/workflows/build-spd-tool.yml"
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build EXE
+        working-directory: spd_tool
+        run: |
+          pip install pyinstaller
+          pyinstaller --onefile --noconsole --name SPD_Flash_Tool spd_flash_tool.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPD_Flash_Tool
+          path: spd_tool/dist/SPD_Flash_Tool.exe
+      - name: Publish EXE to branch spd-exe-build
+        shell: bash
+        run: |
+          mkdir out
+          cp spd_tool/dist/SPD_Flash_Tool.exe out/
+          cd out
+          git init -q
+          git checkout -q -b spd-exe-build
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add SPD_Flash_Tool.exe
+          git commit -q -m "Build SPD_Flash_Tool.exe"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push -f origin spd-exe-build
