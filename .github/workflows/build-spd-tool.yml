@@ -15,6 +15,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: GUI smoke test
+        working-directory: spd_tool
+        run: python -c "import spd_flash_tool as s; a=s.App(); a.update(); a.destroy(); print('GUI ok')"
       - name: Build EXE
         working-directory: spd_tool
         run: |

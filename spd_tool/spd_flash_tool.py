@@ -52,7 +52,7 @@ DEFAULT_CONFIG = {
     "wait": "300",
     "keep_charge": True,
     "backup_root": os.path.join(os.path.expanduser("~"), "spd_backups"),
-    "dry_run": True,
+    "dry_run": False,
     "verify": True,
     "write_mode": list(WRITE_TEMPLATES.keys())[0],
     "partitions": [
@@ -285,103 +285,81 @@ class Engine:
 
 
 # ----------------------------------------------------------------- ממשק
+HELP_TEXT = [
+    ("h", "איך נכנסים למצב הורדה"),
+    ("p", "1. מכבים את הטלפון ומוציאים את הסוללה.\n"
+          "2. מחזירים את הסוללה.\n"
+          "3. מחזיקים לחוץ את מקש ה-boot.\n"
+          "4. מחברים כבל USB למחשב (בזמן שהמקש לחוץ).\n"
+          "חשוב: קודם לוחצים \"התחל\" בתוכנה, ורק אחר כך מחברים את הטלפון. התוכנה ממתינה לחיבור עד 300 שניות (אפשר לשנות בהגדרות)."),
+    ("h", "לשונית שאיבה (גיבוי)"),
+    ("p", "שאיבה = קריאה של חלקים מהזיכרון של הטלפון לקבצים במחשב. היא לא משנה כלום בטלפון.\n"
+          "• מסמנים את החלקים הרצויים ולוחצים \"התחל שאיבה\".\n"
+          "• כל החלקים שסומנו נשאבים בחיבור אחד, כך שלא צריך להוציא סוללה בין חלק לחלק.\n"
+          "• הקבצים נשמרים בתיקייה עם תאריך ושעה, ובסוף התוכנה בודקת שהגודל נכון ומציגה sha1.\n"
+          "• כדי לשאוב חלק חייבים לדעת את הגודל שלו (\"auto\" לא עובד בחלק הזה). אם יש לך גיבוי ישן, הכפתור \"ייבא גדלים מגיבוי קיים\" ימלא את הגדלים לבד מגודל הקבצים."),
+    ("h", "לשונית צריבה"),
+    ("p", "צריבה = כתיבה של קובץ לתוך חלק בטלפון. זו פעולה מסוכנת - קלקול של חלק קריטי עלול למנוע מהטלפון לעלות.\n"
+          "• בוחרים חלק, בוחרים קובץ, ולוחצים \"התחל צריבה\".\n"
+          "• התוכנה לא תאפשר צריבה לחלק שאין ממנו גיבוי רשום (קודם שואבים אותו או מייבאים גיבוי).\n"
+          "• לא ניתן לצרוב קובץ שגדול מהחלק, ולא לחלקים מוגנים (כמו nv עם ה-IMEI).\n"
+          "• אחרי הצריבה, אם \"אמת אחרי כתיבה\" מסומן, התוכנה קוראת את החלק חזרה ומשווה לקובץ שנכתב.\n"
+          "• צריבה ל-user מבקשת להקליד את שם החלק לאישור, כי קלקול שלו מונע אתחול."),
+    ("h", "החלקים הידועים"),
+    ("p", "• user - קוד המערכת והתפריט (כתובת 0x80000004). מסוכן.\n"
+          "• mmi_res - תמונות וצלילים (כתובת 0x90000004, גודל 0x1700000). החלק הכי בטוח לניסויים.\n"
+          "• nv - כולל את ה-IMEI. מוגן, לא כותבים אליו. כדי לשאוב אותו צריך להזין כתובת וגודל.\n"
+          "אפשר להוסיף חלקים נוספים דרך \"עריכת רשימת חלקים\" או להציג את טבלת החלקים של הטלפון בהגדרות."),
+    ("h", "פקודות שהתוכנה לעולם לא מריצה"),
+    ("p", "erase_all, erase_part, erase_flash, repartition, erase_nv, erase_runnv, erase_usernv, w_force, eFUSE, secure. הן נחסמות גם אם יוכנסו ידנית בארגומנטים הנוספים."),
+    ("h", "תוכנית ניסוי ראשונה (מומלץ)"),
+    ("p", "1. שואבים את mmi_res.\n"
+          "2. בלשונית צריבה בוחרים mmi_res ואת אותו הקובץ שנשאב, בדיוק, וצורבים בחזרה עם אימות. כך מוכיחים שהכתיבה עובדת בלי לשנות תוכן.\n"
+          "3. רק אם זה הצליח, ממשיכים לעריכה אמיתית."),
+    ("h", "אם משהו נכשל"),
+    ("p", "• \"usb_recv failed: LIBUSB_ERROR_TIMEOUT\" בשליחת FDL2 - הכלי החדש לא מצליח לטעון FDL2 על הטלפון הזה. בהגדרות אפשר להחליף לכלי הישן, או לנסות t117_fdl1.bin כקובץ FDL1.\n"
+          "• הצריבה נכשלת עם שיטה אחת - בהגדרות מחליפים את \"שיטת כתיבה\" (write_flash / write_part). שתי השיטות לא נבדקו עדיין מול הטלפון.\n"
+          "• \"File does not exist\" - התוכנה שולחת נתיבים מלאים, ולכן בדרך כלל זו טעות בנתיב של FDL או של הכלי בהגדרות.\n"
+          "• מצב בדיקה (בהגדרות) מציג את הפקודה בלי להריץ אותה."),
+]
+
 if HAVE_TK:
     class App(tk.Tk):
-        BOOT_HELP = ("מצב הורדה: להוציא סוללה ← להחזיר ← להחזיק את מקש ה-boot ← לחבר USB.\n"
-                     "לחץ על הפעולה לפני החיבור (ההמתנה לחיבור היא עד 300 שניות).")
-
         def __init__(self):
             super().__init__()
-            self.title("SPD Flash Tool - UMS9117")
-            self.geometry("980x780")
+            self.title("שאיבה וצריבה - טלפון UMS9117 (פרו 30)")
+            self.geometry("880x760")
             self.cfg = load_config()
             self.q = queue.Queue()
             self.engine = Engine(self.cfg, lambda m, t="out": self.q.put((m, t)))
             self.busy = False
-            self.vars = {}
+            self.sel_vars = {}
+            st = ttk.Style(self)
+            st.configure("Big.TButton", font=("Segoe UI", 12, "bold"), padding=8)
             self._build()
-            self._refresh_tree()
+            self._rebuild_parts()
             self.after(100, self._poll)
             self.protocol("WM_DELETE_WINDOW", self._close)
 
-        # --- בנייה
+        # ---------------- בנייה
         def _build(self):
-            ttk.Label(self, text=self.BOOT_HELP, foreground="#8a4b00", justify="right").pack(
-                fill="x", padx=8, pady=(6, 2))
+            top = ttk.Frame(self)
+            top.pack(fill="x", padx=10, pady=(8, 0))
+            ttk.Button(top, text="⚙ הגדרות", command=self._settings).pack(side="left")
+            ttk.Label(top, text="שאיבה וצריבה - UMS9117 (פרו 30)",
+                      font=("Segoe UI", 13, "bold")).pack(side="right")
 
-            box = ttk.LabelFrame(self, text="הגדרות כלי")
-            box.pack(fill="x", padx=8, pady=4)
-            rows = [("tool", "spd_dump.exe", True), ("fdl1", "FDL1", True), ("fdl2", "FDL2", True)]
-            r = 0
-            for key, label, browse in rows:
-                self._entry(box, r, key, label, browse)
-                r += 1
-            sub = ttk.Frame(box)
-            sub.grid(row=r, column=0, columnspan=3, sticky="we", pady=2)
-            for key, label, w in [("fdl1_addr", "כתובת FDL1", 12), ("fdl2_addr", "כתובת FDL2", 12),
-                                  ("blk_size", "blk_size", 8), ("wait", "המתנה (שנ')", 6),
-                                  ("extra_args", "ארגומנטים נוספים", 14)]:
-                ttk.Label(sub, text=label).pack(side="left", padx=(8, 2))
-                v = tk.StringVar(value=str(self.cfg[key]))
-                self.vars[key] = v
-                ttk.Entry(sub, textvariable=v, width=w).pack(side="left")
-            v = tk.BooleanVar(value=self.cfg["keep_charge"])
-            self.vars["keep_charge"] = v
-            ttk.Checkbutton(sub, text="keep_charge", variable=v).pack(side="left", padx=8)
-            self._entry(box, r + 1, "backup_root", "תיקיית גיבויים", "dir")
-            box.columnconfigure(1, weight=1)
-
-            pf = ttk.LabelFrame(self, text="חלקים (✔ = נבחר לשאיבה)")
-            pf.pack(fill="both", padx=8, pady=4, expand=False)
-            cols = ("sel", "name", "addr", "size", "prot", "backup")
-            self.tree = ttk.Treeview(pf, columns=cols, show="headings", height=6, selectmode="browse")
-            for c, t, w in [("sel", "", 36), ("name", "שם", 110), ("addr", "כתובת", 120),
-                            ("size", "גודל", 110), ("prot", "מוגן", 60), ("backup", "גיבוי אחרון", 440)]:
-                self.tree.heading(c, text=t)
-                self.tree.column(c, width=w, anchor="w")
-            self.tree.pack(fill="x", padx=4, pady=4)
-            self.tree.bind("<Button-1>", self._tree_click)
-            self.tree.bind("<<TreeviewSelect>>", self._tree_select)
-
-            ed = ttk.Frame(pf)
-            ed.pack(fill="x", padx=4, pady=2)
-            self.e_name, self.e_addr, self.e_size = tk.StringVar(), tk.StringVar(), tk.StringVar()
-            self.e_prot = tk.BooleanVar()
-            for label, var, w in [("שם", self.e_name, 12), ("כתובת", self.e_addr, 14), ("גודל", self.e_size, 12)]:
-                ttk.Label(ed, text=label).pack(side="left", padx=(6, 2))
-                ttk.Entry(ed, textvariable=var, width=w).pack(side="left")
-            ttk.Checkbutton(ed, text="מוגן (קריאה בלבד)", variable=self.e_prot).pack(side="left", padx=6)
-            ttk.Button(ed, text="הוסף / עדכן", command=self._upsert).pack(side="left", padx=2)
-            ttk.Button(ed, text="מחק", command=self._delete).pack(side="left", padx=2)
-            ttk.Button(ed, text="ייבא גדלים מתיקיית גיבוי…", command=self._import_sizes).pack(side="left", padx=8)
-
-            ac = ttk.LabelFrame(self, text="פעולות")
-            ac.pack(fill="x", padx=8, pady=4)
-            self.btns = []
-            for text, cmd in [("שאב נבחרים", self._read_selected), ("שאב את כל הגרסה", self._read_all),
-                              ("צרוב לחלק הנבחר…", self._write_selected), ("הצג טבלת חלקים (print)", self._print)]:
-                b = ttk.Button(ac, text=text, command=cmd)
-                b.pack(side="left", padx=4, pady=4)
-                self.btns.append(b)
-            self.stop_btn = ttk.Button(ac, text="עצור", command=self.engine.stop, state="disabled")
-            self.stop_btn.pack(side="left", padx=4)
-            for key, label in [("dry_run", "הרצה יבשה (רק מדפיס פקודה)"), ("verify", "אמת אחרי כתיבה")]:
-                v = tk.BooleanVar(value=self.cfg[key])
-                self.vars[key] = v
-                ttk.Checkbutton(ac, text=label, variable=v).pack(side="right", padx=6)
-            wm = ttk.Frame(self)
-            wm.pack(fill="x", padx=8)
-            ttk.Label(wm, text="שיטת כתיבה (לא נבדקה מול הכלי - אפשר להחליף אם נכשל):").pack(side="left")
-            v = tk.StringVar(value=self.cfg["write_mode"])
-            self.vars["write_mode"] = v
-            ttk.Combobox(wm, textvariable=v, values=list(WRITE_TEMPLATES), state="readonly", width=32).pack(
-                side="left", padx=6)
-
-            self.pb = ttk.Progressbar(self, mode="indeterminate")
-            self.pb.pack(fill="x", padx=8, pady=4)
-            lf = ttk.Frame(self)
-            lf.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-            self.logbox = tk.Text(lf, height=14, bg="#111", fg="#ddd", font=("Consolas", 10), wrap="word")
+            bottom = ttk.Frame(self)
+            bottom.pack(side="bottom", fill="both", padx=10, pady=(0, 8))
+            pr = ttk.Frame(bottom)
+            pr.pack(fill="x")
+            self.stop_btn = ttk.Button(pr, text="עצור", command=self.engine.stop, state="disabled")
+            self.stop_btn.pack(side="left")
+            self.pb = ttk.Progressbar(pr, mode="indeterminate")
+            self.pb.pack(side="left", fill="x", expand=True, padx=8)
+            lf = ttk.Frame(bottom)
+            lf.pack(fill="both", expand=True, pady=(4, 0))
+            self.logbox = tk.Text(lf, height=11, bg="#111", fg="#ddd", font=("Consolas", 10), wrap="word")
             sb = ttk.Scrollbar(lf, command=self.logbox.yview)
             self.logbox.configure(yscrollcommand=sb.set)
             sb.pack(side="right", fill="y")
@@ -390,70 +368,135 @@ if HAVE_TK:
                              ("info", "#ffd43b"), ("out", "#ddd")]:
                 self.logbox.tag_configure(tag, foreground=col)
 
-        def _entry(self, parent, row, key, label, browse):
-            ttk.Label(parent, text=label).grid(row=row, column=2, sticky="e", padx=4)
-            v = tk.StringVar(value=self.cfg[key])
-            self.vars[key] = v
-            ttk.Entry(parent, textvariable=v).grid(row=row, column=1, sticky="we", pady=1)
-            if browse:
-                def pick():
-                    p = filedialog.askdirectory() if browse == "dir" else filedialog.askopenfilename()
-                    if p:
-                        v.set(os.path.normpath(p))
-                ttk.Button(parent, text="…", width=3, command=pick).grid(row=row, column=0, padx=4)
+            self.nb = ttk.Notebook(self)
+            self.nb.pack(fill="both", expand=True, padx=10, pady=8)
+            self.tab_read = ttk.Frame(self.nb)
+            self.tab_write = ttk.Frame(self.nb)
+            self.tab_help = ttk.Frame(self.nb)
+            self.nb.add(self.tab_read, text="   שאיבה   ")
+            self.nb.add(self.tab_write, text="   צריבה   ")
+            self.nb.add(self.tab_help, text="   הסברים   ")
+            self._build_read()
+            self._build_write()
+            self._build_help()
 
-        # --- חלקים
-        def _refresh_tree(self):
-            self.tree.delete(*self.tree.get_children())
-            for i, p in enumerate(self.cfg["partitions"]):
-                sel = "☑" if p.get("sel") else "☐"
-                self.tree.insert("", "end", iid=str(i), values=(
-                    sel, p["name"], p["addr"], p["size"], "כן" if p["protected"] else "", p.get("backup", "")))
+        def _build_read(self):
+            f = self.tab_read
+            ttk.Label(f, text="סמן את החלקים לשאיבה ולחץ \"התחל שאיבה\". השאיבה לא משנה כלום בטלפון.").pack(
+                anchor="e", padx=12, pady=(10, 4))
+            self.parts_frame = ttk.Frame(f)
+            self.parts_frame.pack(fill="x", padx=24)
+            row = ttk.Frame(f)
+            row.pack(fill="x", padx=12, pady=6)
+            ttk.Button(row, text="סמן הכל", command=lambda: self._select_all(True)).pack(side="right", padx=3)
+            ttk.Button(row, text="נקה סימון", command=lambda: self._select_all(False)).pack(side="right", padx=3)
+            ttk.Button(row, text="ייבא גדלים מגיבוי קיים…", command=self._import_sizes).pack(side="right", padx=3)
+            ttk.Button(row, text="עריכת רשימת חלקים…", command=self._edit_parts).pack(side="right", padx=3)
+            fr = ttk.Frame(f)
+            fr.pack(fill="x", padx=12, pady=6)
+            ttk.Button(fr, text="בחר…", command=self._pick_root).pack(side="left")
+            self.v_root = tk.StringVar(value=self.cfg["backup_root"])
+            ttk.Entry(fr, textvariable=self.v_root).pack(side="left", fill="x", expand=True, padx=6)
+            ttk.Label(fr, text="שמור לתיקייה:").pack(side="right")
+            self.read_btn = ttk.Button(f, text="▶  התחל שאיבה", style="Big.TButton", command=self._read)
+            self.read_btn.pack(pady=14)
 
-        def _tree_click(self, ev):
-            if self.tree.identify_region(ev.x, ev.y) == "cell" and self.tree.identify_column(ev.x) == "#1":
-                iid = self.tree.identify_row(ev.y)
-                if iid:
-                    p = self.cfg["partitions"][int(iid)]
-                    p["sel"] = not p.get("sel")
-                    self._refresh_tree()
-                    self.tree.selection_set(iid)
-                    return "break"
+        def _build_write(self):
+            f = self.tab_write
+            ttk.Label(f, text="צריבה כותבת קובץ לתוך חלק בטלפון. זו פעולה מסוכנת - קרא את לשונית ההסברים לפני הצריבה הראשונה.",
+                      foreground="#b00020").pack(anchor="e", padx=12, pady=(10, 8))
+            r1 = ttk.Frame(f)
+            r1.pack(fill="x", padx=12, pady=4)
+            self.v_wpart = tk.StringVar()
+            self.cb_part = ttk.Combobox(r1, textvariable=self.v_wpart, state="readonly", width=24)
+            self.cb_part.pack(side="right", padx=6)
+            self.cb_part.bind("<<ComboboxSelected>>", lambda e: self._update_write_status())
+            ttk.Label(r1, text="חלק לכתיבה:").pack(side="right")
+            self.w_status = ttk.Label(f, text="")
+            self.w_status.pack(anchor="e", padx=12, pady=2)
+            r2 = ttk.Frame(f)
+            r2.pack(fill="x", padx=12, pady=8)
+            ttk.Button(r2, text="בחר…", command=self._pick_wfile).pack(side="left")
+            self.v_wfile = tk.StringVar()
+            ttk.Entry(r2, textvariable=self.v_wfile).pack(side="left", fill="x", expand=True, padx=6)
+            ttk.Label(r2, text="קובץ לצריבה:").pack(side="right")
+            self.v_verify = tk.BooleanVar(value=self.cfg["verify"])
+            ttk.Checkbutton(f, text="אמת אחרי כתיבה (קריאה חוזרת והשוואה)", variable=self.v_verify).pack(
+                anchor="e", padx=12, pady=4)
+            self.write_btn = ttk.Button(f, text="▶  התחל צריבה", style="Big.TButton", command=self._write)
+            self.write_btn.pack(pady=14)
 
-        def _tree_select(self, _):
-            s = self.tree.selection()
-            if s:
-                p = self.cfg["partitions"][int(s[0])]
-                self.e_name.set(p["name"])
-                self.e_addr.set(p["addr"])
-                self.e_size.set(p["size"])
-                self.e_prot.set(p["protected"])
+        def _build_help(self):
+            f = self.tab_help
+            t = tk.Text(f, wrap="word", font=("Segoe UI", 11), padx=10, pady=8)
+            sb = ttk.Scrollbar(f, command=t.yview)
+            t.configure(yscrollcommand=sb.set)
+            sb.pack(side="right", fill="y")
+            t.pack(fill="both", expand=True)
+            t.tag_configure("h", font=("Segoe UI", 12, "bold"), justify="right", spacing1=10, spacing3=3,
+                            foreground="#0b5394")
+            t.tag_configure("p", justify="right", spacing3=4)
+            for tag, txt in HELP_TEXT:
+                t.insert("end", txt + "\n", tag)
+            t.configure(state="disabled")
 
-        def _upsert(self):
-            name = self.e_name.get().strip()
-            if not name:
-                return
-            try:
-                for f in (self.e_addr.get(), self.e_size.get()):
-                    parse_int(f)
-            except ValueError:
-                messagebox.showerror("שגיאה", "כתובת/גודל חייבים להיות מספר (למשל 0x1700000)")
-                return
-            new = {"name": name, "addr": self.e_addr.get().strip(), "size": self.e_size.get().strip(),
-                   "protected": self.e_prot.get(), "backup": ""}
+        # ---------------- חלקים
+        def _store_sel(self):
+            for p in self.cfg["partitions"]:
+                v = self.sel_vars.get(p["name"])
+                if v is not None:
+                    p["sel"] = v.get()
+
+        def _rebuild_parts(self):
+            self._store_sel()
+            for w in self.parts_frame.winfo_children():
+                w.destroy()
+            self.sel_vars = {}
+            for p in self.cfg["partitions"]:
+                v = tk.BooleanVar(value=bool(p.get("sel")))
+                self.sel_vars[p["name"]] = v
+                info = "גודל %s" % p["size"] if p["size"] else "חסר גודל - אי אפשר לשאוב עד שמזינים גודל"
+                if not p["addr"]:
+                    info = "חסרה כתובת"
+                if p["protected"]:
+                    info += " | מוגן מכתיבה"
+                ttk.Checkbutton(self.parts_frame, text="%s   (%s)" % (p["name"], info), variable=v).pack(
+                    anchor="e", pady=1)
+            names = [p["name"] for p in self.cfg["partitions"] if not p["protected"]]
+            self.cb_part["values"] = names
+            if names and self.v_wpart.get() not in names:
+                self.v_wpart.set(names[0])
+            self._update_write_status()
+
+        def _select_all(self, val):
+            for v in self.sel_vars.values():
+                v.set(val)
+
+        def _part(self, name):
             for p in self.cfg["partitions"]:
                 if p["name"] == name:
-                    p.update({k: new[k] for k in ("addr", "size", "protected")})
-                    break
-            else:
-                self.cfg["partitions"].append(new)
-            self._refresh_tree()
+                    return p
+            return None
 
-        def _delete(self):
-            s = self.tree.selection()
-            if s:
-                del self.cfg["partitions"][int(s[0])]
-                self._refresh_tree()
+        def _update_write_status(self):
+            p = self._part(self.v_wpart.get())
+            if not p:
+                self.w_status.config(text="", foreground="")
+            elif p.get("backup") and os.path.isfile(p["backup"]):
+                self.w_status.config(text="גיבוי: ✔ קיים (%s)" % p["backup"], foreground="#2b8a3e")
+            else:
+                self.w_status.config(text="גיבוי: ✘ אין - קודם שאב את החלק (או ייבא גדלים מגיבוי קיים)",
+                                     foreground="#b00020")
+
+        def _pick_root(self):
+            d = filedialog.askdirectory()
+            if d:
+                self.v_root.set(os.path.normpath(d))
+
+        def _pick_wfile(self):
+            f = filedialog.askopenfilename(title="קובץ לצריבה")
+            if f:
+                self.v_wfile.set(os.path.normpath(f))
 
         def _import_sizes(self):
             d = filedialog.askdirectory(title="תיקיית הגיבויים (קבצי name.bin)")
@@ -461,8 +504,8 @@ if HAVE_TK:
                 return
             found = {}
             for root, _, files in os.walk(d):
-                for f in files:
-                    found[os.path.splitext(f)[0].lower()] = os.path.join(root, f)
+                for fn in files:
+                    found[os.path.splitext(fn)[0].lower()] = os.path.join(root, fn)
             n = 0
             for p in self.cfg["partitions"]:
                 fp = found.get(p["name"].lower())
@@ -470,26 +513,152 @@ if HAVE_TK:
                     p["size"] = hex(os.path.getsize(fp))
                     p["backup"] = fp
                     n += 1
-                    self.q.put(("יובא %s: גודל %s ← %s" % (p["name"], p["size"], fp), "info"))
+                    self.q.put(("יובא %s: גודל %s מתוך %s" % (p["name"], p["size"], fp), "info"))
             if not n:
-                self.q.put(("לא נמצאו קבצים בשמות החלקים (name.bin) בתיקייה.", "err"))
-            self._refresh_tree()
-
-        # --- הרצת משימות
-        def _sync_cfg(self):
-            for k, v in self.vars.items():
-                self.cfg[k] = v.get()
+                self.q.put(("לא נמצאו בתיקייה קבצים בשמות החלקים (למשל mmi_res.bin).", "err"))
+            self._rebuild_parts()
             save_config(self.cfg)
+
+        def _edit_parts(self):
+            self._store_sel()
+            win = tk.Toplevel(self)
+            win.title("עריכת רשימת חלקים")
+            win.geometry("640x380")
+            win.transient(self)
+            tree = ttk.Treeview(win, columns=("name", "addr", "size", "prot"), show="headings", height=8,
+                                selectmode="browse")
+            for c, t, w in [("name", "שם", 140), ("addr", "כתובת", 150), ("size", "גודל", 130), ("prot", "מוגן", 70)]:
+                tree.heading(c, text=t)
+                tree.column(c, width=w)
+            tree.pack(fill="x", padx=8, pady=8)
+            vn, va, vs, vp = tk.StringVar(), tk.StringVar(), tk.StringVar(), tk.BooleanVar()
+
+            def refresh():
+                tree.delete(*tree.get_children())
+                for i, p in enumerate(self.cfg["partitions"]):
+                    tree.insert("", "end", iid=str(i), values=(p["name"], p["addr"], p["size"],
+                                                               "כן" if p["protected"] else ""))
+
+            def on_sel(_):
+                s = tree.selection()
+                if s:
+                    p = self.cfg["partitions"][int(s[0])]
+                    vn.set(p["name"]); va.set(p["addr"]); vs.set(p["size"]); vp.set(p["protected"])
+
+            def upsert():
+                name = vn.get().strip()
+                if not name:
+                    return
+                try:
+                    parse_int(va.get()); parse_int(vs.get())
+                except ValueError:
+                    messagebox.showerror("שגיאה", "כתובת וגודל חייבים להיות מספר (למשל 0x1700000)", parent=win)
+                    return
+                new = {"addr": va.get().strip(), "size": vs.get().strip(), "protected": vp.get()}
+                p = self._part(name)
+                if p:
+                    p.update(new)
+                else:
+                    self.cfg["partitions"].append(dict(new, name=name, backup=""))
+                refresh()
+
+            def delete():
+                s = tree.selection()
+                if s:
+                    del self.cfg["partitions"][int(s[0])]
+                    refresh()
+
+            tree.bind("<<TreeviewSelect>>", on_sel)
+            fm = ttk.Frame(win)
+            fm.pack(fill="x", padx=8)
+            for label, var, w in [("שם", vn, 12), ("כתובת", va, 14), ("גודל", vs, 12)]:
+                ttk.Label(fm, text=label).pack(side="left", padx=(6, 2))
+                ttk.Entry(fm, textvariable=var, width=w).pack(side="left")
+            ttk.Checkbutton(fm, text="מוגן", variable=vp).pack(side="left", padx=6)
+            bf = ttk.Frame(win)
+            bf.pack(fill="x", padx=8, pady=10)
+            ttk.Button(bf, text="הוסף / עדכן", command=upsert).pack(side="left", padx=3)
+            ttk.Button(bf, text="מחק", command=delete).pack(side="left", padx=3)
+
+            def close():
+                save_config(self.cfg)
+                self._rebuild_parts()
+                win.destroy()
+            ttk.Button(bf, text="סגור", command=close).pack(side="right", padx=3)
+            win.protocol("WM_DELETE_WINDOW", close)
+            refresh()
+
+        # ---------------- הגדרות
+        def _settings(self):
+            win = tk.Toplevel(self)
+            win.title("הגדרות")
+            win.transient(self)
+            win.grab_set()
+            vars_ = {}
+            fields = [("tool", "קובץ spd_dump.exe", True), ("fdl1", "קובץ FDL1", True), ("fdl2", "קובץ FDL2", True),
+                      ("fdl1_addr", "כתובת FDL1", False), ("fdl2_addr", "כתובת FDL2", False),
+                      ("blk_size", "blk_size", False), ("wait", "המתנה לחיבור (שניות)", False),
+                      ("extra_args", "ארגומנטים נוספים (לא חובה, למשל --kick)", False)]
+            for r, (key, label, browse) in enumerate(fields):
+                v = tk.StringVar(value=str(self.cfg[key]))
+                vars_[key] = v
+                ttk.Label(win, text=label).grid(row=r, column=2, sticky="e", padx=8, pady=3)
+                ttk.Entry(win, textvariable=v, width=52).grid(row=r, column=1, pady=3)
+                if browse:
+                    def pick(v=v):
+                        p = filedialog.askopenfilename(parent=win)
+                        if p:
+                            v.set(os.path.normpath(p))
+                    ttk.Button(win, text="…", width=3, command=pick).grid(row=r, column=0, padx=4)
+            r = len(fields)
+            kc = tk.BooleanVar(value=self.cfg["keep_charge"])
+            dr = tk.BooleanVar(value=self.cfg["dry_run"])
+            ttk.Checkbutton(win, text="keep_charge (שמירת טעינה)", variable=kc).grid(
+                row=r, column=1, sticky="e", pady=3)
+            ttk.Checkbutton(win, text="מצב בדיקה: רק להציג את הפקודה, בלי להריץ", variable=dr).grid(
+                row=r + 1, column=1, sticky="e", pady=3)
+            wm = tk.StringVar(value=self.cfg["write_mode"])
+            ttk.Label(win, text="שיטת כתיבה (לא נבדקה מול הטלפון)").grid(row=r + 2, column=2, sticky="e", padx=8)
+            ttk.Combobox(win, textvariable=wm, values=list(WRITE_TEMPLATES), state="readonly", width=40).grid(
+                row=r + 2, column=1, sticky="w", pady=3)
+
+            def save():
+                for k, v in vars_.items():
+                    self.cfg[k] = v.get().strip()
+                self.cfg["keep_charge"] = kc.get()
+                self.cfg["dry_run"] = dr.get()
+                self.cfg["write_mode"] = wm.get()
+                save_config(self.cfg)
+                win.destroy()
+            bf = ttk.Frame(win)
+            bf.grid(row=r + 3, column=0, columnspan=3, pady=10)
+            ttk.Button(bf, text="הצג טבלת חלקים של הטלפון (print)",
+                       command=lambda: (save(), self._print())).pack(side="left", padx=6)
+            ttk.Button(bf, text="שמור וסגור", command=save).pack(side="left", padx=6)
+
+        # ---------------- הרצת משימות
+        def _sync_cfg(self):
+            self.cfg["backup_root"] = self.v_root.get().strip()
+            self.cfg["verify"] = self.v_verify.get()
+            self._store_sel()
+            save_config(self.cfg)
+
+        def _set_busy(self, busy):
+            self.busy = busy
+            st = ["disabled"] if busy else ["!disabled"]
+            self.read_btn.state(st)
+            self.write_btn.state(st)
+            self.stop_btn.state(["!disabled"] if busy else ["disabled"])
+            if busy:
+                self.pb.start(12)
+            else:
+                self.pb.stop()
 
         def _start(self, fn):
             if self.busy:
                 return
             self._sync_cfg()
-            self.busy = True
-            for b in self.btns:
-                b.state(["disabled"])
-            self.stop_btn.state(["!disabled"])
-            self.pb.start(12)
+            self._set_busy(True)
 
             def work():
                 try:
@@ -504,13 +673,9 @@ if HAVE_TK:
                 while True:
                     m, t = self.q.get_nowait()
                     if t == "done":
-                        self.busy = False
-                        self.pb.stop()
-                        for b in self.btns:
-                            b.state(["!disabled"])
-                        self.stop_btn.state(["disabled"])
-                        self._sync_cfg()
-                        self._refresh_tree()
+                        self._set_busy(False)
+                        save_config(self.cfg)
+                        self._update_write_status()
                     else:
                         self.logbox.insert("end", m + "\n", t)
                         self.logbox.see("end")
@@ -518,14 +683,13 @@ if HAVE_TK:
                 pass
             self.after(100, self._poll)
 
-        def _outdir(self):
-            return os.path.join(self.cfg["backup_root"], datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
-
-        def _do_read(self, parts):
+        def _read(self):
+            self._sync_cfg()
+            parts = [p for p in self.cfg["partitions"] if p.get("sel")]
             if not parts:
-                messagebox.showinfo("שאיבה", "לא נבחרו חלקים (סמן ☑ בעמודה הראשונה).")
+                messagebox.showinfo("שאיבה", "לא סומן אף חלק. סמן לפחות חלק אחד.")
                 return
-            outdir = self._outdir()
+            outdir = os.path.join(self.cfg["backup_root"], datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
 
             def fn():
                 res = self.engine.job_read(parts, outdir)
@@ -534,32 +698,21 @@ if HAVE_TK:
                         p["backup"] = res[p["name"]]
             self._start(fn)
 
-        def _read_selected(self):
+        def _write(self):
             self._sync_cfg()
-            self._do_read([p for p in self.cfg["partitions"] if p.get("sel")])
-
-        def _read_all(self):
-            self._sync_cfg()
-            self._do_read(list(self.cfg["partitions"]))
-
-        def _write_selected(self):
-            self._sync_cfg()
-            s = self.tree.selection()
-            if not s:
-                messagebox.showinfo("צריבה", "בחר שורה (לחיצה על השם) של החלק לכתיבה.")
+            p = self._part(self.v_wpart.get())
+            f = self.v_wfile.get().strip()
+            if not p:
+                messagebox.showinfo("צריבה", "בחר חלק לכתיבה.")
                 return
-            p = self.cfg["partitions"][int(s[0])]
-            if p["protected"]:
-                messagebox.showerror("צריבה", "החלק %s מוגן ואי אפשר לכתוב אליו." % p["name"])
+            if not f or not os.path.isfile(f):
+                messagebox.showinfo("צריבה", "בחר קובץ לצריבה.")
                 return
             if not p.get("backup") or not os.path.isfile(p["backup"]):
-                messagebox.showerror("צריבה", "אין גיבוי רשום של %s.\nקודם שאב אותו, או ייבא גדלים מתיקיית הגיבוי הקיימת." % p["name"])
+                messagebox.showerror("צריבה", "אין גיבוי רשום של %s.\nקודם שאב אותו בלשונית שאיבה, או ייבא גיבוי קיים." % p["name"])
                 return
-            f = filedialog.askopenfilename(title="קובץ לצריבה לחלק %s" % p["name"])
-            if not f:
-                return
-            msg = ("לכתוב את:\n%s\n\nלחלק %s (כתובת %s)?\n\nגיבוי: %s" % (f, p["name"], p["addr"], p["backup"]))
             if not self.cfg["dry_run"]:
+                msg = "לכתוב את:\n%s\n\nלחלק %s (כתובת %s)?\n\nגיבוי: %s" % (f, p["name"], p["addr"], p["backup"])
                 if not messagebox.askyesno("אישור צריבה", msg):
                     return
                 if p["name"].lower().startswith("user"):
@@ -573,7 +726,10 @@ if HAVE_TK:
             self._start(self.engine.job_print)
 
         def _close(self):
-            self._sync_cfg()
+            try:
+                self._sync_cfg()
+            except Exception:
+                pass
             self.destroy()
 
 
